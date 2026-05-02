@@ -59,7 +59,11 @@ const double PHOTO_STEER_kP = 0.2/150; // kP for steering controller
 // HELPER FUNCTIONS
 // **************************************************************************
 
-// simple clamping function
+/* Function that takes a double in and double min, max bounds. 
+ *
+ * If min < in < max, returns double of value in.
+ * If in < min,       returns double of value min.
+ * If in > max,       returns double of value max. */
 double clamp(double in, double min, double max) {
     if (in < min) {
         return min;
@@ -70,7 +74,8 @@ double clamp(double in, double min, double max) {
     return in;
 }
 
-// rolling avg sharp sensor readout - from Brian
+/* Returns the double value of a reading from
+ * analog pin sharp_pin, averaged over 25 frames. */
 double getSharpVal(int sharp_pin) {
     int total = 0.0;
     for (int i = 0; i < 25; i++) {
@@ -80,8 +85,10 @@ double getSharpVal(int sharp_pin) {
     return total / 25.0;
 }
 
+/* Returns the double value of a reading from
+ * the right analog light sensor, averaged over 25 frames
+ * and scaled based on the provided constants */
 double getRPhotoVal() {
-
     double rPhotoVal = 0.0;
 
     for (int i = 0; i < 25; i++) {
@@ -93,6 +100,9 @@ double getRPhotoVal() {
     return rPhotoVal;
 }
 
+/* Returns the double value of a reading from
+ * the right analog light sensor, averaged over 25 frames
+ * and scaled based on the provided constants */
 double getLPhotoVal() {
     double lPhotoVal = 0;
 
@@ -105,11 +115,17 @@ double getLPhotoVal() {
     return lPhotoVal;
 }
 
+/* Convenience function that returns the difference
+ * between the left and right photosensors. */
 double getPhotoValDifference() {
     return (getRPhotoVal() - getLPhotoVal());
 }
 
-// wrappers for RC Controller input - including a deadzone
+/* Returns the double value of the horizontal axis of
+ * the right stick from -1.0 to 1.0.
+ *
+ * Returns 0.0 if the value is within the deadzone 
+ * established by RC_DEADZONE_PCT. */
 double getRStickXPct() {
     double rawValue = double(int(pulseIn(CH_1_PIN, HIGH, 21000)) - RC_IN_CENTER) / RC_IN_AMP;
 
@@ -120,6 +136,11 @@ double getRStickXPct() {
     return rawValue;
 }
 
+/* Returns the double value of the vertical axis of
+ * the right stick from -1.0 to 1.0.
+ *
+ * Returns 0.0 if the value is within the deadzone 
+ * established by RC_DEADZONE_PCT. */
 double getRStickYPct() {
     double rawValue = double(int(pulseIn(CH_2_PIN, HIGH, 21000)) - RC_IN_CENTER) / RC_IN_AMP;
 
@@ -130,6 +151,11 @@ double getRStickYPct() {
     return rawValue;
 }
 
+/* Returns the double value of the horizontal axis of
+ * the left stick from -1.0 to 1.0.
+ *
+ * Returns 0.0 if the value is within the deadzone 
+ * established by RC_DEADZONE_PCT. */
 double getLStickXPct() {
     double rawValue = double(int(pulseIn(CH_4_PIN, HIGH, 21000)) - RC_IN_CENTER) / RC_IN_AMP;
 
@@ -141,6 +167,11 @@ double getLStickXPct() {
 }
 
 
+/* Returns the double value of the vertical axis of
+ * the left stick from -1.0 to 1.0.
+ *
+ * Returns 0.0 if the value is within the deadzone 
+ * established by RC_DEADZONE_PCT. */
 double getLStickYPct() {
     double rawValue = double(int(pulseIn(CH_3_PIN, HIGH, 21000)) - RC_IN_CENTER) / RC_IN_AMP;
 
@@ -151,16 +182,20 @@ double getLStickYPct() {
     return rawValue;
 }
 
-// return whether or not the shoulder switches are pushed out
+/* returns the bool corresponding to whether or
+ * not the left shoulder switch is pushed in */
 bool getLShoulderSwitchIn() {
     return (pulseIn(CH_6_PIN, HIGH, 21000) > 1600);
 }
 
+/* returns the bool corresponding to whether or
+ * not the right shoulder switch is pushed in */
 bool getRShoulderSwitchIn() {
     return (pulseIn(CH_5_PIN, HIGH, 21000) > 1600);
 }
 
-// controller debug helper
+/* helper function that prints all the read values
+ * from the RC pins to Serial */
 void printRC()
 {
     Serial.print("Value Ch1 = ");
@@ -182,18 +217,49 @@ void printRC()
 // CLASS DEFINITIONS
 // **************************************************************************
 
-// enum governing main robot behavior
+/* Enum governing main robot behavior. 
+ * - DISABLED:      Disable all motors.
+ * - TELEOP:        Control motors with RC controller.
+ * - AUTO:          Seek light and stop when close.
+ * - AUTO_SIMPLE:   Demo auto that drives forwards for 3 seconds
+ * - AUTO_FINISHED: Disable all motors. 
+ */
 enum RobotMode {
     DISABLED = 0,
     TELEOP = 1,
     AUTO = 2,
+    AUTO_SIMPLE = 3,
     AUTO_FINISHED = 99
 };
 
+// start robot DISABLED
+// these are GLOBAL enums
 enum RobotMode g_robotMode = DISABLED;
 enum RobotMode g_lastRobotMode = DISABLED;
 
-// helper to keep robotMode up to date
+/* Helper function that automatically updates g_robotMode 
+ * based on the state of the shoulder switches on the RC
+ * controller.
+ *
+ * If the LEFT shoulder switch is pushed out, then the robot
+ * will always be disabled. The Arduino LED is turned off to
+ * indicated this.
+ *
+ * If the LEFT shoulder switch is pushed in, then the behavior
+ * depends on the state of the RIGHT shoulder switch:
+ *   - If the RIGHT shoulder swtich is pushed out, the robot
+ *     state is set to TELEOP.
+ *   - If the RIGHT shoulder switch is pushed in AND the robot 
+ *     is either in DISABLED or TELEOP, then the robot state is
+ *     set to AUTO.
+ *
+ * This is done so that the robot will not restart the autonomous
+ * routine when in state AUTO_FINISHED.
+ *
+ * For more complex autonomous routines involving multiple robot 
+ * states, you may change AUTO to the first autonomous state that
+ * the robot will be in.
+ */
 void updateRobotMode() {
     // use paddles to check robot state
     if (!getLShoulderSwitchIn()) {
@@ -211,49 +277,86 @@ void updateRobotMode() {
     }
 }
 
-// class owning the two drivebase motor controllers
-// handles math to convert from controller input -> motor output
+/* Helper class representing a drive base with a left and a right
+ * motor, each of which can optionally be inverted. The class
+ * has several public methods to drive the motors as a group using 
+ * a double input between -1.0 and 1.0 for each. */
 class DifferentialDrive {
     private:
+        // Servo objects corresponding to drive motors
         Servo _l_servo, _r_servo;
+        // Addresses of servo pins
         int _l_servo_pin, _r_servo_pin;
-        int _kL_inv;
-        int _kR_inv;
-        
+        // Constants to apply to L/R mtor outputs
+        int _kL_inv, _kR_inv;
+
     public:
-        DifferentialDrive(int l_servo_pin, int r_servo_pin);
+        DifferentialDrive(int l_servo_pin, int r_servo_pin,
+                          bool l_motor_inv, bool r_motor_inv);
         void init();
         void driveTank(double l_pct, double r_pct);
         void driveArcade(double fwd_pct, double rot_pct);
 };
 
-// on initialize: init PWM pins and determine which motors are inverted
-DifferentialDrive::DifferentialDrive(int l_servo_pin, int r_servo_pin) {
+/* Constructor for the DifferentialDrive class. Takes the left and
+ * right servo pin addresses, as well as boolean flags for whether
+ * the left and right motors should have their outputs inverted. */
+DifferentialDrive::DifferentialDrive(int l_servo_pin, int r_servo_pin,
+                                     bool l_motor_inv, bool r_motor_inv) {
+    
     _l_servo_pin = l_servo_pin;
     _r_servo_pin = r_servo_pin;
 
-    _kL_inv = 1 - 2 * L_MOTOR_INVERTED;
-    _kR_inv = 1 - 2 * R_MOTOR_INVERTED;
+    // convert boolean flags to constant of +/- 1 
+    _kL_inv = 1 - 2 * l_motor_inv;
+    _kR_inv = 1 - 2 * r_motor_inv;
 
 }
 
-// attach pins to servos
+/* Helper function to attach servo pins */
 void DifferentialDrive::init() {
     _l_servo.attach(_l_servo_pin);
     _r_servo.attach(_r_servo_pin);
 }
 
-// pass L, R setpoints as percentage of max
+/* Function that drives the left, right motors of
+ * the DifferentialDrive object at percentage output 
+ * equal to doubles l_pct, r_pct respectively.
+ *
+ * If the motor invert settings are correct, calling
+ * driveTank(1.0, 1.0) would result in the robot
+ * going straight forward at full speed. */
 void DifferentialDrive::driveTank(double l_pct, double r_pct) {
+    /// clamp input
     l_pct = clamp(l_pct, -1, 1);
     r_pct = clamp(r_pct, -1, 1);
 
-    _l_servo.writeMicroseconds(MOTOR_PWM_CENTER + int(MOTOR_PWM_AMP * l_pct * _kL_inv));
-    _r_servo.writeMicroseconds(MOTOR_PWM_CENTER + int(MOTOR_PWM_AMP * r_pct * _kR_inv));
+    // write output
+    _l_servo.writeMicroseconds(MOTOR_PWM_CENTER 
+            + int(MOTOR_PWM_AMP * l_pct * _kL_inv));
+
+    _r_servo.writeMicroseconds(MOTOR_PWM_CENTER 
+            + int(MOTOR_PWM_AMP * r_pct * _kR_inv));
 }
 
-// pass FWD, ROT setpoints as a percentage. ROT uses CCW positive.
+/* Function that drives the left, right motors of
+ * the DifferentialDrive object at percentage output 
+ * with average equal to fwd_pct and differences equal
+ * to twice rot_pct.
+ *
+ * fwd_pct and rot_pct are both clamped to have a 
+ * magnitude less than or equal to 1.0.
+ *
+ * If the motor invert settings are correct, calling
+ * driveArcade(1.0, 0.0) would result in the robot
+ * going straight forward at full speed.
+ *
+ * The function uses a counter-clockwise positive
+ * standard, so calling driveArcade(0, 1.0) would
+ * cause the robot to turn counter-clockwise at full 
+ * speed. */
 void DifferentialDrive::driveArcade(double fwd_pct, double rot_pct) {
+    // clamp input
     fwd_pct = clamp(fwd_pct, -1 , 1);
     rot_pct = clamp(rot_pct, -1 , 1);
 
@@ -264,17 +367,23 @@ void DifferentialDrive::driveArcade(double fwd_pct, double rot_pct) {
     // scale to PWM maxes
     double scale = 1/max(abs(l_pct), max(abs(r_pct), 1.0));
 
-    _l_servo.writeMicroseconds(MOTOR_PWM_CENTER + int(MOTOR_PWM_AMP * l_pct * _kL_inv * scale));
-    _r_servo.writeMicroseconds(MOTOR_PWM_CENTER + int(MOTOR_PWM_AMP * r_pct * _kR_inv * scale));
+    // write output
+    _l_servo.writeMicroseconds(MOTOR_PWM_CENTER 
+            + int(MOTOR_PWM_AMP * l_pct * _kL_inv * scale));
+
+    _r_servo.writeMicroseconds(MOTOR_PWM_CENTER 
+            + int(MOTOR_PWM_AMP * r_pct * _kR_inv * scale));
 }
 
-// DifferentialDrive subsystem
-DifferentialDrive drive (L_SERVO_PIN, R_SERVO_PIN);
+// DifferentialDrive subsystem instance from constants
+DifferentialDrive drive (L_SERVO_PIN, R_SERVO_PIN, L_MOTOR_INVERTED, R_MOTOR_INVERTED);
 
-// Timer helper class for auto modes
-// consolidate a bunch of global variables into one 
+/* The Timer class is a helper class designed 
+ * to streamline calls checking if a certain time
+ * has elapsed. */
 class Timer {
     private:
+        // Start time of the Timer
         long _startTime;
     public:
         Timer();
@@ -283,22 +392,26 @@ class Timer {
         boolean hasElapsed(double seconds);
 };
 
-// set start time on initialization
+/* Create a new Timer object with _startTime 
+ * equal to the current time. */
 Timer::Timer() {
     _startTime = millis();
 }
 
-// reset _startTime
+/* Reset the _startTime of the Timer object */
 void Timer::reset() {
     _startTime = millis();
 }
 
-// return time since _startTime
+/* Return the difference between the current
+ * time and the _startTime of the Timer, in 
+ * seconds as a double */
 double Timer::secondsElapsed() {
     return double(millis() - _startTime)/1000.0;
 }
 
-// check if certain time has elapsed
+/* Returns whether a certain number of seconds has 
+ * elapsed since _startTime as a bool. */
 boolean Timer::hasElapsed(double seconds) {
     return (double(millis() - _startTime)/1000.0) > seconds;
 }
@@ -326,9 +439,9 @@ void setup() {
 
     //Flash the LED on and Off 10x before entering main loop
     for (int i = 0; i < 10; i++) {
-        digitalWrite(13, HIGH);
+        digitalWrite(LED, HIGH);
         delay(200);
-        digitalWrite(13, LOW);
+        digitalWrite(LED, LOW);
         delay(200);
     }
 
@@ -336,12 +449,15 @@ void setup() {
     Serial.begin(9600);
 }
 
+// Timers need to be global to be checked loop-to-loop
+Timer g_autoTimer;
+
 void loop() {
     updateRobotMode();
     switch (g_robotMode) {
 
         case DISABLED: 
-            // turn off chassis and arm
+            // turn off chassis
             drive.driveTank(0, 0);
 
             // track last robot mode for logic
@@ -357,15 +473,30 @@ void loop() {
             break;
 
         case AUTO: 
-
+            // COMPLEX SAMPLE: Navigating to a light (One function)
             navLight();
 
             // track last robot mode for logic
             g_lastRobotMode = AUTO;
             break;
 
-        // AUTO_FINISHED
-        case 99:
+        case AUTO_SIMPLE:
+            // SIMPLE SAMPLE: Drive forward with a timeout
+            // on init, reset timer
+            if (g_lastRobotMode != AUTO_SIMPLE)
+                g_autoTimer.reset();
+
+            // drive forwards at 30% power
+            drive.driveArcade(0.3, 0.0);
+
+            // change state if timer exceed 3.0 seconds.
+            if (g_autoTimer.hasElapsed(3.0))
+                g_robotMode = AUTO_FINISHED;
+
+            g_lastRobotMode = AUTO_SIMPLE;
+            break;
+
+        case AUTO_FINISHED:
 
             // turn off chassis and arm
             drive.driveTank(0, 0);
@@ -375,15 +506,26 @@ void loop() {
             break;
     }
 
-    
 
 }
 
+/* Handler function for TELEOP state.
+ * Drive motors based on the left, right 
+ * sticks on the RC controller. */
 void teleop() {
     drive.driveArcade(getRStickYPct(), -getRStickXPct());
 }
 
-// helper function to handle navigate to light tasks
+/* Helper function for tasks involving light-based
+ * navigation.
+ *
+ * Uses parameter start_thresh to tune when to stop
+ * turning around looking for light and when to start
+ * moving towards the light.
+ *
+ * Drives towards the light at 40% speed 
+ * with a proportional steering controller
+ * to maintain heading. */
 void goToLight(int start_thresh) {
 
     double turnMax = 0.325;
@@ -402,6 +544,14 @@ void goToLight(int start_thresh) {
     }
 }
 
+/* Example handler function for navigating to a light.
+ *
+ * Calls goToLight() every loop, stopping when the
+ * robot's Sharp sensor detects an obstacle according to 
+ * the values found in the constants section.
+ *
+ * Automatically changes g_robotMode to AUTO_FINISHED
+ * when an obstacle is detected. */
 void navLight() {
     // main command: go to light
     goToLight(BUCKET_START_THRESH);
